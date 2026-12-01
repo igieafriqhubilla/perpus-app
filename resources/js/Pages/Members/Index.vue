@@ -77,9 +77,10 @@ watch(keyword, (nilai) => {
         return;
     }
 
-    // Mulai hitungan mundur 300 milidetik; permintaan baru dikirim hanya jika
-    // pengguna berhenti mengetik
-    timer = setTimeout(ambilHasil, 300);
+    // Latihan Mandiri 1: jeda debounce diubah dari 300 menjadi 800 milidetik;
+    // permintaan baru dikirim hanya jika pengguna berhenti mengetik selama 800 ms
+    timer = setTimeout(ambilHasil, 800);
+
 });
 
 // Function dari Pertemuan 9, kini ditambah onSuccess agar hasil pencarian ikut

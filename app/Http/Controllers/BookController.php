@@ -32,18 +32,45 @@ class BookController extends Controller
         // Kata kunci dibaca dari alamat, misalnya /books/search?q=laravel
         $kataKunci = $request->query('q', '');
 
-        // Dua kondisi (judul ATAU pengarang) dikelompokkan di dalam satu function,
-        // lalu diambil maksimal 10 baris dengan kolom yang diperlukan saja
+        // Tiga kondisi (judul ATAU pengarang ATAU penerbit) dikelompokkan di dalam
+        // satu function, lalu diambil maksimal 10 baris dengan kolom yang diperlukan saja
         $books = Book::where(function ($query) use ($kataKunci) {
                 $query->where('judul', 'like', "%{$kataKunci}%")
-                      ->orWhere('pengarang', 'like', "%{$kataKunci}%");
+                      ->orWhere('pengarang', 'like', "%{$kataKunci}%")
+                      ->orWhere('penerbit', 'like', "%{$kataKunci}%"); // Latihan Mandiri 2
             })
             ->latest()
             ->limit(10)
-            ->get(['id', 'kode_buku', 'judul', 'pengarang', 'stok']);
+            ->get(['id', 'kode_buku', 'judul', 'pengarang', 'penerbit', 'stok']); // + penerbit
 
         // response()->json() mengirim data mentah (JSON), bukan halaman Inertia
         return response()->json($books);
+    }
+
+    /**
+     * Endpoint JSON untuk validasi realtime: apakah kode buku masih tersedia?
+     * (Latihan Mandiri 3)
+     */
+    public function cekKode(Request $request)
+    {
+        // Kode buku yang sedang diketik, misalnya /books/cek-kode?kode_buku=BK-101
+        $kodeBuku = $request->query('kode_buku', '');
+
+        // abaikan = id buku yang sedang diedit (kosong pada form tambah)
+        $abaikanId = $request->query('abaikan');
+
+        // Apakah ada buku lain yang sudah memakai kode ini?
+        $sudahDipakai = Book::where('kode_buku', $kodeBuku)
+            ->when($abaikanId, function ($query, $id) {
+                // Jika ada id yang diabaikan, jangan hitung buku itu sendiri
+                $query->where('id', '!=', $id);
+            })
+            ->exists();
+
+        // Dibalas sebagai JSON, misalnya {"tersedia":true}
+        return response()->json([
+            'tersedia' => ! $sudahDipakai,
+        ]);
     }
 
     /**
@@ -59,6 +86,8 @@ class BookController extends Controller
      */
     public function store(Request $request)
     {
+        // Aturan unique:books TETAP dipertahankan: validasi realtime hanya memberi
+        // tahu, server yang memutuskan
         $validated = $request->validate([
             'kode_buku' => 'required|unique:books',
             'judul'     => 'required|max:255',

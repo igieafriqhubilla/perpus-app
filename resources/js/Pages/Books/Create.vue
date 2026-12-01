@@ -1,7 +1,10 @@
 <script setup>
 import AuthenticatedLayout from '@/Layouts/AuthenticatedLayout.vue';
 import { useForm } from '@inertiajs/vue3';
+import { ref, watch, onBeforeUnmount } from 'vue';
+import axios from 'axios';
 
+// useForm membuat sebuah objek form yang otomatis mengelola nilai input dan pesan error
 const form = useForm({
     kode_buku: '',
     judul: '',
@@ -11,42 +14,140 @@ const form = useForm({
     stok: 0,
 });
 
+// ---------- Validasi realtime kode buku (Latihan Mandiri 3, Pertemuan 10) ----------
+// statusKode berisi salah satu dari: '' (belum diperiksa), 'memeriksa', 'tersedia',
+// 'terpakai', 'gagal'
+const statusKode = ref('');
+
+// timerKode = hitungan mundur debounce; permintaanKode = pembatal permintaan Axios
+let timerKode = null;
+let permintaanKode = null;
+
+// Bertanya ke server: apakah kode buku ini sudah dipakai buku lain?
+async function periksaKode() {
+    // Batalkan permintaan sebelumnya yang belum selesai
+    if (permintaanKode) {
+        permintaanKode.abort();
+    }
+    permintaanKode = new AbortController();
+
+    statusKode.value = 'memeriksa';
+
+    try {
+        const respons = await axios.get(route('books.cek-kode'), {
+            params: {
+                kode_buku: form.kode_buku.trim(),
+            },
+            signal: permintaanKode.signal,
+        });
+        // Server membalas {"tersedia": true} atau {"tersedia": false}
+        statusKode.value = respons.data.tersedia ? 'tersedia' : 'terpakai';
+    } catch (error) {
+        // Permintaan yang sengaja dibatalkan bukan kesalahan
+        if (axios.isCancel(error)) {
+            return;
+        }
+        statusKode.value = 'gagal';
+    }
+}
+
+// Dijalankan setiap kali isi kolom kode buku berubah
+watch(() => form.kode_buku, (nilai) => {
+    clearTimeout(timerKode);
+
+    // Kolom dikosongkan: batalkan permintaan dan hapus pesan
+    if (!nilai || nilai.trim() === '') {
+        if (permintaanKode) {
+            permintaanKode.abort();
+        }
+        statusKode.value = '';
+        return;
+    }
+
+    // Tunggu 500 milidetik setelah ketikan terakhir, baru bertanya ke server
+    timerKode = setTimeout(periksaKode, 500);
+});
+
+// Saat halaman ditinggalkan, hentikan timer dan permintaan yang masih berjalan
+onBeforeUnmount(() => {
+    clearTimeout(timerKode);
+    if (permintaanKode) {
+        permintaanKode.abort();
+    }
+});
+
+// Dipanggil saat tombol submit diklik
 function submit() {
+    // Mengirim data form ke route books.store, yaitu method store() pada BookController
     form.post(route('books.store'));
 }
 </script>
 
 <template>
     <AuthenticatedLayout>
-        <h1>Tambah Buku</h1>
+        <div class="p-4">
+            <h1 class="text-xl font-bold">Tambah Buku</h1>
 
-        <form @submit.prevent="submit">
-            <label>Kode Buku</label>
-            <input v-model="form.kode_buku" type="text">
-            <span v-if="form.errors.kode_buku">{{ form.errors.kode_buku }}</span>
+            <!-- @submit.prevent mencegah form reload halaman, lalu menjalankan submit() -->
+            <!-- space-y-3: jarak antar kelompok isian; setiap isian dibungkus div -->
+            <form @submit.prevent="submit" class="mt-3 space-y-3">
+                <div>
+                    <!-- label class="block": label tampil sebagai baris sendiri, isian turun ke bawah -->
+                    <label class="block">Kode Buku</label>
+                    <input v-model="form.kode_buku" type="text">
 
-            <label>Judul</label>
-            <input v-model="form.judul" type="text">
-            <span v-if="form.errors.judul">{{ form.errors.judul }}</span>
+                    <!-- Pesan hasil pemeriksaan realtime; hanya satu yang tampil -->
+                    <div v-if="statusKode === 'memeriksa'" class="text-gray-500">
+                        Memeriksa kode buku...
+                    </div>
+                    <div v-else-if="statusKode === 'tersedia'" class="text-green-700">
+                        Kode buku ini tersedia.
+                    </div>
+                    <div v-else-if="statusKode === 'terpakai'" class="text-red-600">
+                        Kode buku ini sudah terdaftar. Gunakan kode lain.
+                    </div>
+                    <div v-else-if="statusKode === 'gagal'" class="text-yellow-700">
+                        Pemeriksaan otomatis gagal. Anda tetap dapat menyimpan;
+                        server akan memeriksa ulang.
+                    </div>
 
-            <label>Pengarang</label>
-            <input v-model="form.pengarang" type="text">
-            <span v-if="form.errors.pengarang">{{ form.errors.pengarang }}</span>
+                    <!-- Menampilkan pesan error dari validasi Laravel jika ada -->
+                    <div v-if="form.errors.kode_buku" class="text-red-600">{{ form.errors.kode_buku }}</div>
+                </div>
 
-            
-            <label>Penerbit</label>
-            <input v-model="form.penerbit" type="text">
-            <span v-if="form.errors.penerbit">{{ form.errors.penerbit }}</span>
+                <div>
+                    <label class="block">Judul</label>
+                    <input v-model="form.judul" type="text">
+                    <div v-if="form.errors.judul" class="text-red-600">{{ form.errors.judul }}</div>
+                </div>
 
-            <label>Tahun</label>
-            <input v-model="form.tahun" type="text">
-            <span v-if="form.errors.tahun">{{ form.errors.tahun }}</span>
+                <div>
+                    <label class="block">Pengarang</label>
+                    <input v-model="form.pengarang" type="text">
+                    <div v-if="form.errors.pengarang" class="text-red-600">{{ form.errors.pengarang }}</div>
+                </div>
 
-            <input v-model="form.stok" type="number" min="0">
-            <span v-if="form.errors.stok">{{ form.errors.stok }}</span>
+                <div>
+                    <label class="block">Penerbit</label>
+                    <input v-model="form.penerbit" type="text">
+                    <div v-if="form.errors.penerbit" class="text-red-600">{{ form.errors.penerbit }}</div>
+                </div>
 
+                <div>
+                    <label class="block">Tahun</label>
+                    <input v-model="form.tahun" type="text">
+                    <div v-if="form.errors.tahun" class="text-red-600">{{ form.errors.tahun }}</div>
+                </div>
 
-            <button type="submit">Simpan</button>
-        </form>
+                <div>
+                    <label class="block">Stok</label>
+                    <input v-model="form.stok" type="number">
+                    <div v-if="form.errors.stok" class="text-red-600">{{ form.errors.stok }}</div>
+                </div>
+
+                <!-- Nonaktif saat mengirim, atau saat kode buku terdeteksi sudah terdaftar -->
+                <button type="submit" :disabled="form.processing || statusKode === 'terpakai'">Simpan</button>
+            </form>
+        </div>
     </AuthenticatedLayout>
 </template>
