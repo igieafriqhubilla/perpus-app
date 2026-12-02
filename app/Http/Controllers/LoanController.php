@@ -15,8 +15,6 @@ class LoanController extends Controller
      */
     public function index()
     {
-        // with(['member', 'book']) mengambil data anggota dan buku sekaligus,
-        // sehingga Vue dapat menampilkan nama anggota dan judul buku
         $loans = Loan::with(['member', 'book'])
             ->orderByDesc('id')
             ->paginate(10);
@@ -31,10 +29,8 @@ class LoanController extends Controller
      */
     public function create()
     {
-        // Semua anggota, diurutkan berdasarkan nama
         $members = Member::orderBy('nama')->get(['id', 'nama', 'nis_nim']);
 
-        // Hanya buku yang stoknya masih ada
         $books = Book::where('stok', '>', 0)
             ->orderBy('judul')
             ->get(['id', 'judul', 'stok']);
@@ -50,7 +46,7 @@ class LoanController extends Controller
      */
     public function store(Request $request)
     {
-        // 1. Validasi: anggota dan buku wajib dipilih dan harus ada di database
+        // 1. Validasi
         $validated = $request->validate([
             'member_id' => 'required|exists:members,id',
             'book_id' => 'required|exists:books,id',
@@ -61,8 +57,7 @@ class LoanController extends Controller
             'book_id.exists' => 'Buku yang dipilih tidak ditemukan.',
         ]);
 
-        // 2. Periksa stok di server. Dropdown hanya menampilkan buku bersetok,
-        //    tetapi stok bisa habis sesaat setelah halaman dibuka petugas lain.
+        // 2. Periksa stok di server
         $book = Book::findOrFail($validated['book_id']);
 
         if ($book->stok < 1) {
@@ -71,22 +66,85 @@ class LoanController extends Controller
             ]);
         }
 
-        // 3. Simpan peminjaman dan kurangi stok sebagai satu kesatuan.
-        //    Jika salah satu gagal, keduanya dibatalkan (tidak ada data setengah jadi).
+        // 3. Latihan 3: batasi satu anggota maksimal 3 buku yang sedang dipinjam
+        $sedangDipinjam = Loan::where('member_id', $validated['member_id'])
+            ->where('status', 'dipinjam')
+            ->count();
+
+        if ($sedangDipinjam >= 3) {
+            return back()->withErrors([
+                'member_id' => 'Anggota ini sudah meminjam 3 buku dan belum mengembalikan. Batas maksimal tercapai.',
+            ]);
+        }
+
+        // 4. Simpan peminjaman dan kurangi stok sebagai satu kesatuan
         DB::transaction(function () use ($validated, $book) {
             Loan::create([
                 'member_id' => $validated['member_id'],
                 'book_id' => $validated['book_id'],
                 'tanggal_pinjam' => now()->toDateString(),
-                'tanggal_kembali_rencana' => now()->addDays(7)->toDateString(),
+                // Latihan 1: jatuh tempo 14 hari
+                'tanggal_kembali_rencana' => now()->addDays(14)->toDateString(),
                 'status' => 'dipinjam',
             ]);
 
             $book->decrement('stok');
         });
 
-        // 4. Kembali ke daftar peminjaman dengan pesan sukses
+        // 5. Kembali ke daftar peminjaman dengan pesan sukses
         return redirect()->route('loans.index')
             ->with('success', 'Peminjaman berhasil disimpan. Stok buku berkurang 1.');
+    }
+
+    /**
+     * Memproses pengembalian buku dan menghitung denda.
+     * Parameter Loan $loan diisi otomatis oleh Laravel (route model binding):
+     * Laravel membaca {loan} pada URL, lalu mencari baris loans yang id-nya
+     * sama dengan angka tersebut.
+     */
+    public function kembalikan(Loan $loan)
+    {
+        // 1. Tolak jika buku ini sudah dikembalikan sebelumnya. Halaman di
+        //    browser bisa sudah kedaluwarsa (misalnya tombol ditekan dua kali).
+        if ($loan->status === 'dikembalikan') {
+            // back() = kembali ke halaman sebelumnya, membawa pesan error
+            // dengan kunci 'loan' (dibaca Vue sebagai errors.loan)
+            return back()->withErrors([
+                'loan' => 'Buku ini sudah dikembalikan sebelumnya.',
+            ]);
+        }
+
+        // 2. Hitung denda SEBELUM data diubah. Selama tanggal_kembali masih
+        //    kosong, atribut virtual memakai hari ini sebagai pembanding.
+        $hariTerlambat = $loan->hari_terlambat;
+        $denda = $loan->perkiraan_denda;
+
+        // 3. Dua pekerjaan yang harus berhasil semua atau gagal semua:
+        //    (a) mengubah data peminjaman, (b) menambah stok buku.
+        //    "use ($loan, $denda)" memasukkan variabel luar ke dalam fungsi.
+        DB::transaction(function () use ($loan, $denda) {
+            // (a) Tandai selesai, catat tanggal kembali (hari ini) dan denda.
+            //     Denda disimpan agar nilainya tetap walau tarif berubah.
+            $loan->update([
+                'status' => 'dikembalikan',
+                'tanggal_kembali' => today()->toDateString(),
+                'denda' => $denda,
+            ]);
+
+            // (b) Buku kembali ke rak, jadi stok bertambah 1
+            $loan->book->increment('stok');
+        });
+
+        // 4. Susun pesan sukses. Kalimat denda hanya ditambahkan jika ada.
+        $pesan = 'Buku berhasil dikembalikan. Stok buku bertambah 1.';
+
+        if ($denda > 0) {
+            // number_format(angka, jumlah desimal, pemisah desimal, pemisah ribuan)
+            $pesan .= ' Terlambat '.$hariTerlambat.' hari, denda Rp'
+                .number_format($denda, 0, ',', '.').'.';
+        }
+
+        // 5. Kembali ke halaman daftar peminjaman dengan pesan sukses
+        return back()->with('success', $pesan);
     }
 }

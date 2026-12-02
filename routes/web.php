@@ -7,14 +7,15 @@ use App\Http\Controllers\BookController;
 use App\Http\Controllers\MemberController;
 use App\Http\Controllers\ProfileController;
 use App\Http\Controllers\LoanController;
+use App\Http\Controllers\DashboardController;
 
 Route::get('/', [HomeController::class, 'index']);
 Route::get('/tentang', [HomeController::class, 'tentang']);
 Route::get('/kontak', [HomeController::class, 'kontak']);
 
-Route::get('/dashboard', function () {
-    return Inertia::render('Dashboard');
-})->middleware(['auth'])->name('dashboard');
+Route::get('/dashboard', [DashboardController::class, 'index'])
+    ->middleware(['auth'])
+    ->name('dashboard');
 
 Route::middleware(['auth'])->group(function () {
     // Route profil bawaan Breeze (dipakai oleh AuthenticatedLayout)
@@ -35,6 +36,10 @@ Route::middleware(['auth'])->group(function () {
     Route::resource('books', BookController::class);
     Route::resource('members', MemberController::class);
     Route::resource('loans', LoanController::class)->only(['index', 'create', 'store']);
+
+    // Pertemuan 12: proses pengembalian buku
+    Route::patch('loans/{loan}/kembalikan', [LoanController::class, 'kembalikan'])
+        ->name('loans.kembalikan');
 });
 
 require __DIR__.'/auth.php';
